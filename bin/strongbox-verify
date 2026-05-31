@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+
+# strongbox-verify - audit log verifier
+
+log_file=""
+secret=""
+
+while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+        --log) log_file="$2"; shift 2 ;;
+        --secret) secret="$2"; shift 2 ;;
+        *) echo "Unknown parameter: $1" >&2; exit 1 ;;
+    esac
+done
+
+if [[ -z "$log_file" ]]; then
+    log_file="/var/log/strongbox/audit.log"
+fi
+
+if [[ -z "$secret" ]]; then
+    # Try env variable fallback
+    secret="${STRONGBOX_AUDIT_SECRET:-}"
+fi
+if [[ -z "$secret" ]]; then
+    echo "Error: --secret is required (or set STRONGBOX_AUDIT_SECRET env var)" >&2
+    echo "The audit secret is stored at sys/audit_secret in the daemon storage." >&2
+    echo "Retrieve it with: docker exec <node> env | grep AUDIT_SECRET" >&2
+    exit 1
+fi
+
+if [[ ! -f "$log_file" ]]; then
+    echo "Audit log file not found: $log_file" >&2
+    exit 1
+fi
+
+idx=0
+prev_hash="0000000000000000000000000000000000000000000000000000000000000000"
+
+while read -r line; do
+    if [[ -z "$line" ]]; then continue; fi
+    ((idx++))
+
+    ts=$(echo "$line" | jq -r '.ts // empty')
+    token=$(echo "$line" | jq -r '.token // ""')
+    op=$(echo "$line" | jq -r '.op // ""')
+    path=$(echo "$line" | jq -r '.path // ""')
+    line_prev_hash=$(echo "$line" | jq -r '.prev_hash // ""')
+    line_hash=$(echo "$line" | jq -r '.hash // ""')
+
+    # 1. Verify prev_hash link
+    if [[ "$line_prev_hash" != "$prev_hash" ]]; then
+        echo "INTEGRITY FAILURE: entry index $idx — previous hash chain broken" >&2
+        echo "  Expected prev_hash : $prev_hash" >&2
+        echo "  Entry's  prev_hash : $line_prev_hash" >&2
+        exit 1
+    fi
+
+    # 2. Recalculate and verify HMAC
+    data="${ts}|${token}|${op}|${path}|${prev_hash}"
+    recalc_hash=$(echo -n "$data" | openssl dgst -sha256 -hmac "$secret" | awk '{print $NF}')
+
+    if [[ "$line_hash" != "$recalc_hash" ]]; then
+        echo "INTEGRITY FAILURE: entry index $idx — HMAC signature mismatch" >&2
+        echo "  Recalculated hash : $recalc_hash" >&2
+        echo "  Hash in log       : $line_hash" >&2
+        exit 1
+    fi
+
+    prev_hash="$line_hash"
+done < "$log_file"
+
+echo "OK: audit log verified. $idx entries checked, chain intact."
+exit 0
