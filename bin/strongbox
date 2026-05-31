@@ -223,9 +223,9 @@ while read -r line <&3; do
 
     # 1. Consensus internal commands
     if [[ "$cmd" == "CON_REQUEST_VOTE" ]]; then
-        local term="${args[0]}"
-        local candidate_id="${args[1]}"
-        local vote_granted="false"
+        term="${args[0]}"
+        candidate_id="${args[1]}"
+        vote_granted="false"
         
         if (( term > CURRENT_TERM )); then
             CURRENT_TERM="$term"
@@ -243,9 +243,9 @@ while read -r line <&3; do
         response=$(jq -n --argjson term "$CURRENT_TERM" --argjson vote "$vote_granted" '{"term": $term, "vote_granted": $vote}')
 
     elif [[ "$cmd" == "CON_HEARTBEAT" ]]; then
-        local term="${args[0]}"
-        local leader_id="${args[1]}"
-        local success="false"
+        term="${args[0]}"
+        leader_id="${args[1]}"
+        success="false"
 
         if (( term >= CURRENT_TERM )); then
             if (( term > CURRENT_TERM )) || [[ "$STATE" != "follower" ]]; then
@@ -266,12 +266,12 @@ while read -r line <&3; do
         response=$(jq -n --argjson term "$CURRENT_TERM" --argjson success "$success" '{"term": $term, "success": $success}')
 
     elif [[ "$cmd" == "CON_REPLICATE" ]]; then
-        local op="${args[0]}"
-        local key="${args[1]}"
-        local val="${args[2]}"
-        local term="${args[3]}"
-        local leader_id="${args[4]}"
-        local success="false"
+        op="${args[0]}"
+        key="${args[1]}"
+        val="${args[2]}"
+        term="${args[3]}"
+        leader_id="${args[4]}"
+        success="false"
 
         if (( term >= CURRENT_TERM )); then
             CURRENT_TERM="$term"
@@ -291,29 +291,29 @@ while read -r line <&3; do
 
     # 2. Sys standard endpoints
     elif [[ "$cmd" == "INIT" ]]; then
-        local k="${args[0]}"
-        local n="${args[1]}"
+        k="${args[0]}"
+        n="${args[1]}"
         
-        local init_check
+        init_check
         init_check=$(storage_get "sys/initialized")
         if [[ "$init_check" == "true" ]]; then
             response='{"error": "already initialized"}'
         else
             # Generate KEK, Shamir split, and root token
-            local kek
+            kek
             kek=$(generate_rand_hex 32)
             
-            local shares_str
+            shares_str
             shares_str=$(echo -n "$kek" | python3 "$DIR/lib/shamir.py" split "$k" "$n")
             
             # Parse shares into json array
-            local shares_json
+            shares_json
             shares_json=$(echo "$shares_str" | jq -R . | jq -s -c .)
 
-            local root_token
+            root_token
             root_token=$(generate_rand_hex 32)
             
-            local audit_secret
+            audit_secret
             audit_secret=$(generate_rand_hex 32)
 
             # Store metadata in storage
@@ -337,8 +337,8 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "UNSEAL" ]]; then
-        local share="${args[0]}"
-        local initialized
+        share="${args[0]}"
+        initialized
         initialized=$(storage_get "sys/initialized")
         if [[ "$initialized" != "true" ]]; then
             response='{"error": "vault not initialized"}'
@@ -346,7 +346,7 @@ while read -r line <&3; do
             response=$(jq -n --argjson sealed "$SEALED" --arg progress "0/0" '{"sealed": $sealed, "progress": $progress}')
         else
             # Collect share
-            local already_have="false"
+            already_have="false"
             for s in "${SHARES_COLLECTED[@]}"; do
                 if [[ "$s" == "$share" ]]; then
                     already_have="true"
@@ -357,16 +357,16 @@ while read -r line <&3; do
                 SHARES_COLLECTED+=("$share")
             fi
 
-            local count=${#SHARES_COLLECTED[@]}
+            count=${#SHARES_COLLECTED[@]}
             if (( count < SHAMIR_K )); then
                 response=$(jq -n --argjson sealed "$SEALED" --arg progress "$count/$SHAMIR_K" '{"sealed": $sealed, "progress": $progress}')
             else
                 # Reconstruct KEK
-                local shares_input=""
+                shares_input=""
                 for s in "${SHARES_COLLECTED[@]}"; do
                     shares_input+="$s"$'\n'
                 done
-                local reconstructed_kek
+                reconstructed_kek
                 reconstructed_kek=$(echo -n "$shares_input" | python3 "$DIR/lib/shamir.py" reconstruct 2>/dev/null)
                 
                 if [[ -n "$reconstructed_kek" && ${#reconstructed_kek} -eq 64 ]]; then
@@ -378,7 +378,7 @@ while read -r line <&3; do
                     
                     # Zero out reconstructed_kek from memory
                     # Overwrite reconstructed_kek before unsetting (best-effort heap hygiene)
-                    local _kek_len=${#reconstructed_kek}
+                    _kek_len=${#reconstructed_kek}
                     reconstructed_kek=$(printf '%0*d' "$_kek_len" 0)
                     unset reconstructed_kek _kek_len
                     # Also zero shares_input buffer
@@ -398,7 +398,7 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "SEAL" ]]; then
-        local token="${args[0]}"
+        token="${args[0]}"
         # Verify token has root/seal capability
         if auth_check "$token" "sys/seal" "write"; then
              SEALED=true
@@ -427,20 +427,20 @@ while read -r line <&3; do
         response='{"error": "vault is sealed"}'
 
     elif [[ "$cmd" == "LOGIN" ]]; then
-        local username="${args[0]}"
-        local password="${args[1]}"
-        local user_data
+        username="${args[0]}"
+        password="${args[1]}"
+        user_data
         user_data=$(storage_get "user/$username")
         if [[ -z "$user_data" ]]; then
             response='{"error": "unauthorized"}'
         elif verify_password "$password" "$user_data"; then
-            local token
+            token
             token=$(generate_rand_hex 32)
-            local policies
+            policies
             policies=$(echo "$user_data" | jq -c '.policies')
             
             # Store and replicate token
-            local token_payload
+            token_payload
             token_payload=$(jq -n --argjson pol "$policies" '{"policies": $pol, "expires_at": null}')
             storage_put "token/$token" "$token_payload"
             replicate_write "PUT" "token/$token" "$token_payload"
@@ -452,8 +452,8 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "REVOKE_TOKEN" ]]; then
-        local target_token="${args[0]}"
-        local token="${args[1]}"
+        target_token="${args[0]}"
+        token="${args[1]}"
         # Requires write/delete capability on auth/token/revoke
         if auth_check "$token" "sys/auth/revoke" "write"; then
             storage_delete "token/$target_token"
@@ -465,16 +465,16 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "GET_TOKEN_SELF" ]]; then
-        local token="${args[0]}"
-        local token_data
+        token="${args[0]}"
+        token_data
         token_data=$(storage_get "token/$token")
         if [[ -n "$token_data" ]]; then
             # Verify expiration
-            local expires_at
+            expires_at
             expires_at=$(echo "$token_data" | jq -r '.expires_at // empty')
-            local expired="false"
+            expired="false"
             if [[ -n "$expires_at" && "$expires_at" != "null" ]]; then
-                local now
+                now
                 now=$(date +%s)
                 if (( now > expires_at )); then
                     expired="true"
@@ -486,7 +486,7 @@ while read -r line <&3; do
                 replicate_write "DELETE" "token/$token" ""
                 response='{"error": "token expired"}'
             else
-                local policies
+                policies
                 policies=$(echo "$token_data" | jq -c '.policies')
                 response=$(jq -n --arg tok "$token" --argjson pol "$policies" '{"token_id": $tok, "policies": $pol, "ttl": 3600}')
             fi
@@ -495,9 +495,9 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "PUT_POLICY" ]]; then
-        local name="${args[0]}"
-        local rules="${args[1]}"
-        local token="${args[2]}"
+        name="${args[0]}"
+        rules="${args[1]}"
+        token="${args[2]}"
         if auth_check "$token" "policies/$name" "write"; then
             storage_put "policy/$name" "$rules"
             replicate_write "PUT" "policy/$name" "$rules"
@@ -508,10 +508,10 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "GET_POLICY" ]]; then
-        local name="${args[0]}"
-        local token="${args[1]}"
+        name="${args[0]}"
+        token="${args[1]}"
         if auth_check "$token" "policies/$name" "read"; then
-            local rules
+            rules
             rules=$(storage_get "policy/$name")
             if [[ -z "$rules" ]]; then
                 response='{"error": "not found"}'
@@ -524,11 +524,11 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "PUT_SECRET" ]]; then
-        local path="${args[0]}"
-        local body="${args[1]}"
-        local token="${args[2]}"
+        path="${args[0]}"
+        body="${args[1]}"
+        token="${args[2]}"
 
-        local _auth_result
+        _auth_result
         auth_check "$token" "secret/$path" "write"
         _auth_result=$?
         if (( _auth_result == 1 )); then
@@ -539,19 +539,19 @@ while read -r line <&3; do
             response=$(jq -n --arg err "not leader" --arg lead "http://$LEADER_ID:8200" '{"error": $err, "leader": $lead}')
         else
             # Extract actual secret data from PUT body
-            local secret_data
+            secret_data
             secret_data=$(echo "$body" | jq -r '.data // empty')
             if [[ -z "$secret_data" ]]; then
                 secret_data="$body" # fallback if not json wrapped
             fi
 
-            local latest
+            latest
             latest=$(storage_get "secret/$path/latest")
             if [[ -z "$latest" ]]; then latest=0; fi
-            local new_version=$((latest + 1))
+            new_version=$((latest + 1))
 
             # Envelope encryption
-            local enc_payload
+            enc_payload
             enc_payload=$(envelope_encrypt "$secret_data" "$KEK_A" "$KEK_B")
 
             # Replicate write to consensus
@@ -567,32 +567,32 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "GET_SECRET" ]]; then
-        local path="${args[0]}"
-        local version="${args[1]}"
-        local token="${args[2]}"
+        path="${args[0]}"
+        version="${args[1]}"
+        token="${args[2]}"
         
         if auth_check "$token" "secret/$path" "read"; then
-            local latest
+            latest
             latest=$(storage_get "secret/$path/latest")
             if [[ -z "$latest" ]]; then
                 response='{"error": "secret not found"}'
             else
-                local ver="$version"
+                ver="$version"
                 if [[ -z "$ver" ]]; then
                     ver="$latest"
                 fi
                 
-                local enc_payload
+                enc_payload
                 enc_payload=$(storage_get "secret/$path/versions/$ver")
                 if [[ -z "$enc_payload" ]]; then
                     response='{"error": "secret not found"}'
                 else
-                    local decrypted
+                    decrypted
                     decrypted=$(envelope_decrypt "$enc_payload" "$KEK_A" "$KEK_B")
                     
                     # Generate static lease
-                    local lease_id="lease-static-$(openssl rand -hex 16)"
-                    local lease_json
+                    lease_id="lease-static-$(openssl rand -hex 16)"
+                    lease_json
                     lease_json=$(lease_create "$lease_id" "static" "secret/$path" 300 3600 '{}')
                     replicate_write "PUT" "lease/$lease_id" "$lease_json"
 
@@ -612,12 +612,12 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "DELETE_SECRET" ]]; then
-        local path="${args[0]}"
-        local token="${args[1]}"
+        path="${args[0]}"
+        token="${args[1]}"
         if [[ "$STATE" != "leader" ]]; then
             response=$(jq -n --arg err "not leader" --arg lead "http://$LEADER_ID:8200" '{"error": $err, "leader": $lead}')
         elif auth_check "$token" "secret/$path" "delete"; then
-            local latest
+            latest
             latest=$(storage_get "secret/$path/latest")
             if [[ -n "$latest" ]]; then
                 # Delete all versions and latest pointer
@@ -635,22 +635,22 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "GET_DYNAMIC" ]]; then
-        local role="${args[0]}"
-        local token="${args[1]}"
+        role="${args[0]}"
+        token="${args[1]}"
         if [[ "$STATE" != "leader" ]]; then
             response=$(jq -n --arg err "not leader" --arg lead "http://$LEADER_ID:8200" '{"error": $err, "leader": $lead}')
         elif auth_check "$token" "dynamic-postgres/$role" "read"; then
-            local creds
+            creds
             creds=$(dynamic_mint "$role")
             if [[ $? -eq 0 && -n "$creds" ]]; then
-                local username="${creds%%:*}"
-                local password="${creds#*:}"
+                username="${creds%%:*}"
+                password="${creds#*:}"
 
                 # Create dynamic lease
-                local lease_id="lease-dynamic-$(openssl rand -hex 16)"
-                local extra_json
+                lease_id="lease-dynamic-$(openssl rand -hex 16)"
+                extra_json
                 extra_json=$(jq -n --arg u "$username" --arg r "$role" '{"username": $u, "role": $r}')
-                local lease_json
+                lease_json
                 lease_json=$(lease_create "$lease_id" "dynamic" "dynamic-postgres/$role" 300 3600 "$extra_json")
                 replicate_write "PUT" "lease/$lease_id" "$lease_json"
 
@@ -665,17 +665,17 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "RENEW_LEASE" ]]; then
-        local lease_id="${args[0]}"
-        local inc="${args[1]}"
-        local token="${args[2]}"
+        lease_id="${args[0]}"
+        inc="${args[1]}"
+        token="${args[2]}"
         
         if [[ "$STATE" != "leader" ]]; then
             response=$(jq -n --arg err "not leader" --arg lead "http://$LEADER_ID:8200" '{"error": $err, "leader": $lead}')
         elif auth_check "$token" "sys/leases" "write" || auth_check "$token" "sys/leases" "read"; then
-            local new_ttl
+            new_ttl
             new_ttl=$(lease_renew "$lease_id" "$inc")
             if [[ -n "$new_ttl" ]]; then
-                local updated_lease
+                updated_lease
                 updated_lease=$(storage_get "lease/$lease_id")
                 replicate_write "PUT" "lease/$lease_id" "$updated_lease"
                 
@@ -689,14 +689,14 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "REVOKE_LEASE" ]]; then
-        local lease_id="${args[0]}"
-        local token="${args[1]}"
+        lease_id="${args[0]}"
+        token="${args[1]}"
         
         if [[ "$STATE" != "leader" ]]; then
             response=$(jq -n --arg err "not leader" --arg lead "http://$LEADER_ID:8200" '{"error": $err, "leader": $lead}')
         elif auth_check "$token" "sys/leases" "write"; then
             # Mark as expired/expired so the reaper does revocation
-            local lease_json
+            lease_json
             lease_json=$(storage_get "lease/$lease_id")
             if [[ -n "$lease_json" ]]; then
                 # Force expires_at to 0
@@ -714,19 +714,19 @@ while read -r line <&3; do
         fi
 
     elif [[ "$cmd" == "GET_AUDIT" ]]; then
-        local filter_token="${args[0]}"
-        local token="${args[1]}"
+        filter_token="${args[0]}"
+        token="${args[1]}"
         
         # Only root or authorized token can read audit logs
         if auth_check "$token" "sys/audit" "read"; then
-            local log_file
+            log_file
             log_file=$(jq -r '.audit_log // "/var/log/strongbox/audit.log"' /dev/shm/config.json)
             
             if [[ -f "$log_file" ]]; then
-                local log_array="[]"
+                log_array="[]"
                 while read -r log_line; do
                     if [[ -z "$log_line" ]]; then continue; fi
-                    local item_tok
+                    item_tok
                     item_tok=$(echo "$log_line" | jq -r '.token // ""')
                     
                     if [[ -z "$filter_token" || "$item_tok" == *"$filter_token"* ]]; then
